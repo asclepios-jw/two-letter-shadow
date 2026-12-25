@@ -1,0 +1,153 @@
+(function () {
+  'use strict';
+  const $ = q => document.querySelector(q), E = Engine, DEG = Math.PI / 180, calm = matchMedia('(prefers-reduced-motion: reduce)');
+  const say = t => { $('#say').textContent = t; }, glyphs = new Map();
+  let two = '봄꿈', quiz = null, made = null, yaw = 0, pitch = 0, tries = 0, job = 0, hit = false, solved = false;
+
+  /* ---------- 글자 그림 ---------- */
+  async function mask(c) {
+    if (glyphs.has(c)) return glyphs.get(c);
+    await document.fonts.load('300px Glyph', c);
+    const v = document.createElement('canvas'); v.width = v.height = 460; const g = v.getContext('2d', { willReadFrequently: true });
+    g.font = '300px Glyph'; g.textBaseline = 'alphabetic'; g.fillText(c, 60, 330);
+    const d = g.getImageData(0, 0, 460, 460).data, a = new Uint8Array(460 * 460); for (let i = 0; i < a.length; i++) a[i] = d[i * 4 + 3];
+    const m = { w: 460, h: 460, a }; glyphs.set(c, m); return m;
+  }
+
+  /* ---------- 무대: 벽 둘, 빛 둘, 덩어리 하나 ---------- */
+  let gl = null, scene, cam, lump, walls, lights;
+  function stage() {
+    const v = document.createElement('canvas');
+    try { gl = new THREE.WebGLRenderer({ canvas: v, antialias: true, powerPreference: 'high-performance' }); } catch { gl = null; $('#nogl').hidden = false; $('#wait').hidden = true; for (const b of document.querySelectorAll('.pad button')) b.disabled = true; return; }
+    v.setAttribute('aria-hidden', 'true'); $('#stage').prepend(v);
+    gl.shadowMap.enabled = true; gl.shadowMap.type = THREE.PCFSoftShadowMap;
+    scene = new THREE.Scene(); cam = new THREE.PerspectiveCamera(24, 1, .1, 60);
+    const wall = new THREE.MeshLambertMaterial({ color: 0xffffff }), mk = (w, h, m) => { const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m); p.receiveShadow = true; scene.add(p); return p; };
+    walls = [mk(24, 14, wall), mk(24, 14, wall), mk(60, 60, new THREE.MeshBasicMaterial({ color: 0x1f2f2e }))];
+    walls[1].rotation.y = -Math.PI / 2; walls[2].rotation.x = -Math.PI / 2;
+    // 빛은 나란하고 수평이다. 앞빛은 왼쪽 벽만, 옆빛은 오른쪽 벽만 밝힌다
+    lights = [[0xf7b53a, [0, 0, 4]], [0x58b7ab, [-4, 0, 0]]].map(([c, p]) => {
+      const l = new THREE.DirectionalLight(c, 3.1); l.position.set(...p); l.castShadow = true; l.shadow.mapSize.set(2048, 2048); l.shadow.bias = -.002; l.shadow.normalBias = .004;
+      Object.assign(l.shadow.camera, { left: -.95, right: .95, top: .95, bottom: -.95, near: 1, far: 12 }); scene.add(l); return l;
+    });
+    scene.add(new THREE.HemisphereLight(0xdfe9e4, 0x4a5a56, .55));
+    lump = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial({ color: 0xffffff })); lump.castShadow = lump.receiveShadow = true; scene.add(lump);
+    new ResizeObserver(aim).observe($('#stage'));
+    v.addEventListener('webglcontextlost', e => { e.preventDefault(); say('3D 화면이 멈췄습니다. 새로고침해 주세요.'); });
+    drag(v);
+  }
+  function aim() {
+    const w = $('#stage').clientWidth, h = $('#stage').clientHeight, k = Math.max(0, Math.min(1, (w / h - .8) / .9)), D = 1.3 + .75 * k, el = (33 - 17 * k) * DEG;
+    walls[0].position.set(D - 12, 6, -D); walls[1].position.set(D, 6, 12 - D); walls[2].position.y = -.86; walls[0].position.y = walls[1].position.y = 7 - .86;
+    const need = Math.max((D * .72 + .5) * 2 / (w / h), 1.75 + .55 * (1 - k)), dist = need / 2 / Math.tan(12 * DEG) + D * .55, up = .02 + .3 * (1 - k);
+    cam.position.set(-Math.cos(el) * dist / Math.SQRT2, Math.sin(el) * dist + up, Math.cos(el) * dist / Math.SQRT2); cam.lookAt(0, up, 0); cam.aspect = w / h; cam.updateProjectionMatrix();
+    gl.setPixelRatio(Math.min(2, devicePixelRatio)); gl.setSize(w, h, false); off(); lump.quaternion.copy(qa); gl.render(scene, cam);   // 크기를 바꾸면 화면이 지워지므로 바로 그린다
+  }
+  const Y = new THREE.Vector3(0, 1, 0), SIDE = new THREE.Vector3(1, 0, 1).normalize(), qa = new THREE.Quaternion(), qb = new THREE.Quaternion();
+  const off = () => { qa.setFromAxisAngle(SIDE, pitch).multiply(qb.setFromAxisAngle(Y, yaw)); return 2 * Math.acos(Math.min(1, Math.abs(qa.w))) / DEG; };
+  let want = 0;
+  function draw() { if (!gl || want) return; want = requestAnimationFrame(() => { want = 0; const d = off(); lump.quaternion.copy(qa); gl.render(scene, cam); told(d); }); }
+  function told(d) {
+    const now = d < 1.5; if (now === hit || !made) return; hit = now;
+    if (quiz) { if (!solved) say(now ? '맞는 각도입니다. 두 벽의 글자를 적어 보세요.' : '돌려서 두 벽에 글자가 나타나는 각도를 찾아보세요.'); }
+    else say(now ? `두 그림자가 맞았습니다. ${two[0]}, ${two[1]}` : '돌려서 글자가 나타나는 각도를 찾아보세요.');
+  }
+
+  /* ---------- 돌리기 ---------- */
+  const wrap = a => a - Math.round(a / (2 * Math.PI)) * 2 * Math.PI, lim = a => Math.max(-1.2, Math.min(1.2, a));
+  let run = 0;
+  function glide(y, p, ms) {
+    cancelAnimationFrame(run); const y0 = wrap(yaw), p0 = pitch, t0 = performance.now(); if (calm.matches || !gl) { yaw = y; pitch = p; draw(); return; }
+    const step = t => { const u = Math.min(1, Math.max(0, (t - t0) / ms)), e = 1 - (1 - u) ** 3; yaw = y0 + (y - y0) * e; pitch = p0 + (p - p0) * e; draw(); if (u < 1) run = requestAnimationFrame(step); }; run = requestAnimationFrame(step);
+  }
+  const settle = () => { if (off() < 7) glide(0, 0, 260); };
+  function turn(dx, dy) { cancelAnimationFrame(run); yaw = Math.round((wrap(yaw) / DEG + dx * 5) / 5) * 5 * DEG; pitch = lim(Math.round((pitch / DEG + dy * 5) / 5) * 5 * DEG); draw(); }
+  function drag(v) {
+    let at = null;
+    v.onpointerdown = e => { if (at) return; cancelAnimationFrame(run); at = { id: e.pointerId, x: e.clientX, y: e.clientY }; v.setPointerCapture(e.pointerId); v.classList.add('drag'); };
+    v.onpointermove = e => { if (!at || e.pointerId !== at.id) return; yaw += (e.clientX - at.x) * .009; pitch = lim(pitch + (e.clientY - at.y) * .009); at.x = e.clientX; at.y = e.clientY; draw(); };
+    v.onpointerup = v.onpointercancel = e => { if (!at || e.pointerId !== at.id) return; at = null; v.classList.remove('drag'); settle(); };
+  }
+  $('#stage').onkeydown = e => { const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!k || !gl) return; e.preventDefault(); turn(...k); };
+  for (const b of document.querySelectorAll('[data-turn]')) b.onclick = () => turn(...b.dataset.turn.split(',').map(Number));
+  $('#fitit').onclick = () => glide(0, 0, 900);
+
+  /* ---------- 만들기 ---------- */
+  async function build(start) {
+    const me = ++job, word = quiz || two, plate = !quiz && $('#plate').checked; $('#wait').hidden = !gl; $('#stl').disabled = $('#send').disabled = true;
+    const m = [await mask(word[0]), await mask(word[1])]; await new Promise(r => setTimeout(r, 30)); if (me !== job) return;
+    const r = E.build(m[0], m[1], { plate }); r.word = word; made = r; hit = false;
+    if (gl) {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(r.mesh.pos.map(x => x / E.H), 3)); g.setIndex(new THREE.BufferAttribute(r.mesh.idx, 1)); g.computeVertexNormals();
+      lump.geometry.dispose(); lump.geometry = g;
+    }
+    $('#wait').hidden = true; $('#stl').disabled = $('#send').disabled = false; facts(r); if (!gl) say('');
+    if (start) { yaw = start[0]; pitch = start[1]; } draw(); if (!quiz) glide(0, 0, start ? 2600 : 500);
+  }
+  function facts(r) {
+    if (quiz) return; const p = r.after.map(x => (x * 100).toFixed(1)), t = [`그림자가 원래 글자와 겹치는 정도는 왼쪽 ${p[0]}%, 오른쪽 ${p[1]}%입니다.`], add = r.posts + r.bars;
+    if (add) t.push(`빠지는 획과 떨어진 조각 때문에 가는 이음을 ${add}개 넣어, 그림자에 가는 선이 보일 수 있습니다.`);
+    r.stretch.forEach((s, i) => { if (s > 1.3) t.push(`‘${r.word[i]}’는 높이를 맞추느라 위아래로 ${s.toFixed(1)}배 늘였습니다.`); });
+    if (Math.min(...r.after) < .95) t.push('이 조합은 두 글자를 다 살리지 못했습니다.');
+    if (r.left > 1) t.push('조각을 하나로 잇지 못해 인쇄에는 맞지 않습니다.');
+    $('#fact').textContent = t.join(' ');
+  }
+
+  /* ---------- 글자 넣기 ---------- */
+  const boxes = [$('#a'), $('#b')]; let later = 0;
+  const tidy = i => { const c = [...boxes[i].value.normalize('NFC').replace(/\s/g, '')]; if (c.length === 2 && i === 0 && c.every(x => E.ALLOWED.test(x))) { boxes[0].value = c[0]; boxes[1].value = c[1]; } else boxes[i].value = c.at(-1) || ''; };
+  function read() {
+    clearTimeout(later); if (quiz) return; const v = boxes.map(b => [...b.value.normalize('NFC').trim()].at(-1) || '');
+    if (v.some(c => !c)) { say('두 칸에 한 글자씩 넣어 주세요.'); return; }
+    if (v.some(c => !E.ALLOWED.test(c))) { say('한글, 숫자, 로마자만 깎을 수 있습니다.'); return; }
+    if (v.join('') === two) return; two = v.join(''); $('#sent').hidden = true; build();
+  }
+  boxes.forEach((b, i) => {
+    b.oninput = e => { if (!e.isComposing) tidy(i); clearTimeout(later); later = setTimeout(read, 500); };
+    b.addEventListener('compositionend', () => setTimeout(() => { tidy(i); later = setTimeout(read, 200); }));
+    b.onfocus = () => b.select(); b.onblur = () => { tidy(i); read(); };
+    b.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { tidy(i); quiz ? guess() : read(); } };
+  });
+  $('#plate').onchange = () => build();
+
+  /* ---------- 퀴즈 ---------- */
+  const art = typeof window.claude?.use === 'function';
+  async function copy() { const i = $('#code'); try { await navigator.clipboard.writeText(i.value); $('#copy').textContent = '복사했습니다'; } catch { i.focus(); i.select(); let ok = false; try { ok = document.execCommand('copy'); } catch { } $('#copy').textContent = ok ? '복사했습니다' : '직접 복사해 주세요'; } setTimeout(() => { $('#copy').textContent = '복사'; }, 2500); }
+  $('#send').onclick = () => {
+    const c = E.hide(two), web = !art && /^https?:$/.test(location.protocol); $('#code').value = web ? `${location.origin}${location.pathname}#q=${c}` : c; $('#sent').hidden = false;
+    $('#sentsay').textContent = web ? '글자를 숨긴 링크입니다. 받은 사람이 열면 바로 풀 수 있습니다.' : '글자를 숨긴 퀴즈 글자열입니다. 받은 사람은 이 페이지의 ‘받은 퀴즈 풀기’에 붙여 넣으면 됩니다.'; copy();
+  };
+  $('#copy').onclick = copy;
+  function mode() { const q = !!quiz; $('#maker').hidden = q; $('#quiz').hidden = !q; $('#fitit').textContent = q ? '힌트: 각도 맞추기' : '각도 맞추기'; $('#saved').textContent = ''; $('#tell').disabled = $('#try').disabled = false; }
+  function play(text) {
+    const w = E.reveal(text); if (!w) { say('퀴즈를 읽지 못했습니다. 받은 글자열을 처음부터 끝까지 붙여 넣어 주세요.'); return false; }
+    quiz = w; tries = 0; solved = false; for (const b of boxes) b.value = ''; mode(); say('돌려서 두 벽에 글자가 나타나는 각도를 찾아보세요.');
+    const r = Math.random; build([(r() < .5 ? -1 : 1) * (55 + r() * 100) * DEG, (r() < .5 ? -1 : 1) * (15 + r() * 25) * DEG]); return true;
+  }
+  function guess() {
+    if (solved) return; const v = boxes.map(b => b.value.trim()); if (v.some(c => !c)) { say('두 칸에 한 글자씩 적어 주세요.'); return; }
+    tries++; const ok = v.map((c, i) => E.same(c, quiz[i]));
+    if (ok[0] && ok[1]) { end(`맞았습니다. ${tries}번 만에 맞혔습니다.`); return; }
+    say(ok[0] ? '왼쪽 벽은 맞았습니다. 오른쪽 벽을 다시 보세요.' : ok[1] ? '오른쪽 벽은 맞았습니다. 왼쪽 벽을 다시 보세요.' : '두 글자 모두 아닙니다. 조금 더 돌려 보세요.');
+  }
+  function end(t) { solved = true; say(t); boxes.forEach((b, i) => { b.value = quiz[i]; }); $('#try').disabled = $('#tell').disabled = true; glide(0, 0, 900); }
+  $('#try').onclick = guess; $('#tell').onclick = () => end(`답: 왼쪽 벽 ${quiz[0]}, 오른쪽 벽 ${quiz[1]}`);
+  $('#back').onclick = () => { quiz = null; if (location.hash) try { history.replaceState(null, '', location.pathname + location.search); } catch { } boxes.forEach((b, i) => { b.value = two[i]; }); mode(); build(); };
+  $('#open').onclick = () => { if (play($('#paste').value)) $('#paste').value = ''; }; $('#paste').onkeydown = e => { if (e.key === 'Enter') $('#open').click(); };
+  const hash = () => /^#q=/.test(location.hash) && play(location.hash.slice(1)); addEventListener('hashchange', hash);
+
+  /* ---------- 저장 ---------- */
+  const note = t => { $('#saved').textContent = t; }, downloads = art ? window.claude.use('downloads').catch(() => null) : null;
+  async function give(blob, name) {
+    if (!art) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); note('STL 파일을 내려받았습니다. 받침이 없으면 프린터 프로그램에서 지지대를 켜 주세요.'); return; }
+    const no = '이 화면에서는 저장할 수 없습니다. 컴퓨터의 브라우저에서 claude.ai로 열어 주세요.'; note('');
+    try { const d = await Promise.race([downloads, new Promise(r => setTimeout(r, 5000, null))]); if (!d) { note(no); return; } await d.save({ filename: name, data: blob }); note('저장했습니다.'); }
+    catch (e) { note(e?.code === 'declined' ? '저장을 취소했습니다.' : e?.code === 'rate_limited' ? '저장 확인 창이 이미 열려 있습니다. 잠시 뒤 다시 눌러 주세요.' : no); }
+  }
+  $('#stl').onclick = () => { if (made && !quiz) give(new Blob([E.stl(made.mesh, +$('#mm').value)], { type: 'model/stl' }), `그림자두글자_${made.word}.stl`); };
+  $('#lic').onclick = async e => { if (!art) return; e.preventDefault(); const p = $('#box pre'); try { const r = await fetch('LICENSES.txt'); if (!r.ok) throw 0; p.textContent = await r.text(); } catch { p.textContent = '이용 조건을 불러오지 못했습니다.'; } $('#box').showModal(); };
+  $('#close').onclick = () => $('#box').close();
+
+  window.__app = { get quiz() { return !!quiz; }, get made() { return made; }, get angle() { return off(); }, set(y, p) { cancelAnimationFrame(run); yaw = y * DEG; pitch = p * DEG; draw(); } };
+  boxes.forEach((b, i) => { b.value = two[i]; }); stage(); if (!hash()) build([-1.9, .5]);
+})();

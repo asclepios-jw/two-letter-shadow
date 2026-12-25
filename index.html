@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>그림자 두 글자</title>
+<meta name="description" content="앞과 옆에서 비추면 서로 다른 글자 그림자가 생기는 입체를 만들고 맞힙니다.">
+<style>
+@font-face{font-family:Glyph;src:url(fonts/Glyph-Heavy.woff2) format('woff2')}
+@font-face{font-family:Body;font-weight:400;src:url(fonts/Body-Regular.woff2) format('woff2')}
+@font-face{font-family:Body;font-weight:500;src:url(fonts/Body-Medium.woff2) format('woff2')}
+:root{--floor:#1f2f2e;--ink:#fbf6ea;--soft:#bccbc6;--amber:#f7b53a;--teal:#58b7ab}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html{background:var(--floor)}
+body{margin:0;background:var(--floor);color:var(--ink);font:400 16px/1.55 Body,'Noto Sans KR',sans-serif;word-break:keep-all}
+p,h1,h2{margin:0}
+#stage{position:relative;height:clamp(340px,calc(100svh - 268px),900px);outline-offset:-4px}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+#stage canvas.drag{cursor:grabbing}
+h1{position:absolute;z-index:1;left:clamp(16px,3vw,40px);top:clamp(14px,2.6vw,32px);font:400 clamp(24px,3vw,40px)/1.1 Glyph,Body,sans-serif;color:var(--floor);pointer-events:none}
+#wait{position:absolute;inset:auto 0 12px;text-align:center;color:var(--ink);pointer-events:none}
+#nogl{position:absolute;inset:0;display:grid;place-content:center;padding:24px;text-align:center;background:var(--amber);color:var(--floor)}
+#panel{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:20px clamp(24px,4vw,64px);padding:18px clamp(16px,3vw,40px) 28px;align-items:start;max-width:1400px;margin:auto}
+.two{display:flex;gap:10px}
+.two label{display:grid;gap:4px;font-size:15px;color:var(--soft)}
+.two input{width:88px;height:88px;border:0;border-radius:4px;text-align:center;font:400 56px/1 Glyph,'Noto Sans KR',sans-serif;color:var(--floor);background:var(--amber);padding:0 0 6px}
+.two label+label input{background:var(--teal)}
+button,.btn{font:500 16px/1.25 Body,'Noto Sans KR',sans-serif;color:var(--ink);background:#35504d;border:0;border-radius:4px;min-height:44px;padding:8px 16px;cursor:pointer}
+button:hover{background:#42625e}
+button.main{background:var(--ink);color:var(--floor)}
+button.main:hover{background:#fff}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+#stage:focus-visible{outline-color:var(--floor)}
+.pad{display:grid;grid-template-columns:repeat(4,48px);gap:4px}
+.pad button{padding:0;min-height:48px;display:grid;place-items:center}
+.pad svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.5}
+.pad .wide{grid-column:1/-1;min-height:44px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.words{display:grid;gap:12px}
+#say{min-height:1.55em}
+.soft{color:var(--soft)}
+.check{display:inline-flex;gap:8px;align-items:center;min-height:44px;cursor:pointer}
+.check input{width:22px;height:22px;accent-color:var(--amber)}
+select,.line{font:400 16px/1.3 Body,'Noto Sans KR',sans-serif;color:var(--ink);background:#182524;border:1px solid #6f8a85;border-radius:4px;min-height:44px;padding:8px 12px}
+.line{flex:1 1 240px;width:100%}
+details summary{min-height:44px;padding:10px 0;cursor:pointer}
+details .row+*{margin-top:10px}
+footer{padding:0 clamp(16px,3vw,40px) 28px;max-width:1400px;margin:auto}
+footer a{color:inherit;display:inline-block;padding:10px 0}
+dialog{width:min(720px,92vw);max-height:80vh;border:0;border-radius:4px;background:var(--ink);color:var(--floor);padding:20px}
+dialog pre{white-space:pre-wrap;font:14px/1.5 monospace;overflow-wrap:anywhere}
+@media(max-width:900px){#panel{grid-template-columns:auto 1fr}.words{grid-column:1/-1}}
+@media(max-width:480px){#stage{height:max(330px,calc(100svh - 300px))}#panel{gap:16px;grid-template-columns:auto auto;justify-content:space-between}.two input{width:62px;height:76px;font-size:42px}.two{gap:6px}.pad{gap:3px}.pad{grid-template-columns:repeat(3,44px)}.pad button{min-height:44px}.pad [data-turn='0,-1']{grid-area:1/2}.pad [data-turn='-1,0']{grid-area:2/1}.pad [data-turn='0,1']{grid-area:2/2}.pad [data-turn='1,0']{grid-area:2/3}.pad .wide{font-size:15px;padding:0}#panel .two{align-self:center}}
+</style>
+</head>
+<body>
+<main>
+<div id="stage" tabindex="0" role="application" aria-label="그림자를 만드는 덩어리. 화살표 키로 돌립니다." aria-describedby="say">
+  <h1>그림자 두 글자</h1>
+  <p id="wait">글자를 깎는 중입니다.</p>
+  <div id="nogl" hidden><p>이 브라우저에서는 3D 화면(WebGL)을 열 수 없어 덩어리를 돌려 볼 수 없습니다.<br>다른 브라우저로 열거나 브라우저 설정에서 하드웨어 가속을 켜 주세요. STL 저장과 퀴즈 만들기는 그대로 됩니다.</p></div>
+</div>
+<div id="panel">
+  <div class="two" id="two">
+    <label><span>왼쪽 벽</span><input id="a" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="say"></label>
+    <label><span>오른쪽 벽</span><input id="b" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="say"></label>
+  </div>
+  <div class="pad" role="group" aria-label="덩어리 돌리기">
+    <button data-turn="-1,0" aria-label="왼쪽으로 돌리기"><svg viewBox="0 0 20 20"><path d="M12 4 6 10l6 6"/></svg></button>
+    <button data-turn="0,-1" aria-label="위로 돌리기"><svg viewBox="0 0 20 20"><path d="m4 12 6-6 6 6"/></svg></button>
+    <button data-turn="0,1" aria-label="아래로 돌리기"><svg viewBox="0 0 20 20"><path d="m4 8 6 6 6-6"/></svg></button>
+    <button data-turn="1,0" aria-label="오른쪽으로 돌리기"><svg viewBox="0 0 20 20"><path d="m8 4 6 6-6 6"/></svg></button>
+    <button id="fitit" class="wide">각도 맞추기</button>
+  </div>
+  <div class="words">
+    <p id="say" role="status"></p>
+    <div id="maker" class="words">
+      <p id="fact" class="soft"></p>
+      <div class="row"><button id="send" class="main">퀴즈로 보내기</button><button id="stl">STL 저장</button>
+        <label class="check"><input type="checkbox" id="plate">인쇄용 받침</label>
+        <label class="check">높이 <select id="mm"><option value="40">40mm</option><option value="60" selected>60mm</option><option value="90">90mm</option></select></label></div>
+      <div id="sent" hidden><p id="sentsay"></p><div class="row"><input id="code" class="line" readonly aria-label="보낼 퀴즈"><button id="copy">복사</button></div></div>
+      <details id="got"><summary>받은 퀴즈 풀기</summary><div class="row"><input id="paste" class="line" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="받은 퀴즈 글자열이나 링크" placeholder="받은 글자열이나 링크"><button id="open">풀기</button></div></details>
+    </div>
+    <div id="quiz" class="row" hidden><button id="try" class="main">맞혀 보기</button><button id="tell">답 보기</button><button id="back">내 글자로 만들기</button></div>
+    <p id="saved" role="status" class="soft"></p>
+  </div>
+</div>
+</main>
+<footer class="soft"><a href="LICENSES.txt" id="lic">글꼴과 라이브러리 이용 조건</a></footer>
+<dialog id="box"><button id="close">닫기</button><pre></pre></dialog>
+<script src="vendor/three.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
