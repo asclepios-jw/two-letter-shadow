@@ -6,9 +6,9 @@
 <title>그림자 두 글자</title>
 <meta name="description" content="앞과 옆에서 비추면 서로 다른 글자 그림자가 생기는 입체를 만들고 맞힙니다.">
 <style>
-@font-face{font-family:Glyph;src:url(fonts/Glyph-Heavy.woff2) format('woff2')}
-@font-face{font-family:Body;font-weight:400;src:url(fonts/Body-Regular.woff2) format('woff2')}
-@font-face{font-family:Body;font-weight:500;src:url(fonts/Body-Medium.woff2) format('woff2')}
+@font-face{font-family:Glyph;src:url(fonts/Glyph-Heavy.woff2) format('woff2');font-display:swap}
+@font-face{font-family:Body;font-weight:400;src:url(fonts/Body-Regular.woff2) format('woff2');font-display:swap}
+@font-face{font-family:Body;font-weight:500;src:url(fonts/Body-Medium.woff2) format('woff2');font-display:swap}
 :root{--floor:#1f2f2e;--ink:#fbf6ea;--soft:#bccbc6;--amber:#f7b53a;--teal:#58b7ab}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
@@ -16,6 +16,8 @@ html{background:var(--floor)}
 body{margin:0;background:var(--floor);color:var(--ink);font:400 16px/1.55 Body,'Noto Sans KR',sans-serif;word-break:keep-all}
 p,h1,h2{margin:0}
 #stage{position:relative;height:clamp(340px,calc(100svh - 268px),900px);outline-offset:-4px}
+#stage{background:linear-gradient(90deg,#fdc15f 50%,#72c4b9 50%)}
+#stage::before{content:'';position:absolute;inset:0;background:var(--floor);clip-path:polygon(0 85%,50% 51%,100% 85%,100% 100%,0 100%)}
 #stage canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
 #stage canvas.drag{cursor:grabbing}
 h1{position:absolute;z-index:1;left:clamp(16px,3vw,40px);top:clamp(14px,2.6vw,32px);font:400 clamp(24px,3vw,40px)/1.1 Glyph,Body,sans-serif;color:var(--floor);pointer-events:none}
@@ -52,7 +54,7 @@ footer a{color:inherit;display:inline-block;padding:10px 0}
 dialog{width:min(720px,92vw);max-height:80vh;border:0;border-radius:4px;background:var(--ink);color:var(--floor);padding:20px}
 dialog pre{white-space:pre-wrap;font:14px/1.5 monospace;overflow-wrap:anywhere}
 @media(max-width:900px){#panel{grid-template-columns:auto 1fr}.words{grid-column:1/-1}}
-@media(max-width:480px){#stage{height:max(330px,calc(100svh - 300px))}#panel{gap:16px;grid-template-columns:auto auto;justify-content:space-between}.two input{width:62px;height:76px;font-size:42px}.two{gap:6px}.pad{gap:3px}.pad{grid-template-columns:repeat(3,44px)}.pad button{min-height:44px}.pad [data-turn='0,-1']{grid-area:1/2}.pad [data-turn='-1,0']{grid-area:2/1}.pad [data-turn='0,1']{grid-area:2/2}.pad [data-turn='1,0']{grid-area:2/3}.pad .wide{font-size:15px;padding:0}#panel .two{align-self:center}}
+@media(max-width:480px){#stage::before{clip-path:polygon(0 75%,50% 45%,100% 75%,100% 100%,0 100%)}#stage{height:max(330px,calc(100svh - 300px))}#panel{gap:16px;grid-template-columns:auto auto;justify-content:space-between}.two input{width:62px;height:76px;font-size:42px}.two{gap:6px}.pad{gap:3px}.pad{grid-template-columns:repeat(3,44px)}.pad button{min-height:44px}.pad [data-turn='0,-1']{grid-area:1/2}.pad [data-turn='-1,0']{grid-area:2/1}.pad [data-turn='0,1']{grid-area:2/2}.pad [data-turn='1,0']{grid-area:2/3}.pad .wide{font-size:15px;padding:0}#panel .two{align-self:center}}
 </style>
 </head>
 <body>
@@ -78,13 +80,15 @@ dialog pre{white-space:pre-wrap;font:14px/1.5 monospace;overflow-wrap:anywhere}
     <p id="say" role="status"></p>
     <div id="maker" class="words">
       <p id="fact" class="soft"></p>
-      <div class="row"><button id="send" class="main">퀴즈로 보내기</button><button id="stl">STL 저장</button>
-        <label class="check"><input type="checkbox" id="plate">인쇄용 받침</label>
-        <label class="check">높이 <select id="mm"><option value="40">40mm</option><option value="60" selected>60mm</option><option value="90">90mm</option></select></label></div>
+      <div class="row"><button id="solo" class="main">문제 풀기</button><button id="send">이 글자를 퀴즈로 보내기</button></div>
       <div id="sent" hidden><p id="sentsay"></p><div class="row"><input id="code" class="line" readonly aria-label="보낼 퀴즈"><button id="copy">복사</button></div></div>
       <details id="got"><summary>받은 퀴즈 풀기</summary><div class="row"><input id="paste" class="line" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="받은 퀴즈 글자열이나 링크" placeholder="받은 글자열이나 링크"><button id="open">풀기</button></div></details>
+      <details id="print"><summary>3D 프린터로 뽑기</summary><div class="row"><button id="stl">STL 저장</button>
+        <label class="check">높이 <select id="mm"><option value="40">40mm</option><option value="60" selected>60mm</option><option value="90">90mm</option></select></label>
+        <label class="check"><input type="checkbox" id="plate">받침 붙이기</label>
+        <label class="check"><input type="checkbox" id="solid">속을 비우지 않기</label></div></details>
     </div>
-    <div id="quiz" class="row" hidden><button id="try" class="main">맞혀 보기</button><button id="tell">답 보기</button><button id="back">내 글자로 만들기</button></div>
+    <div id="quiz" class="row" hidden><button id="next" class="main" hidden>다음 문제</button><button id="try" class="main">맞혀 보기</button><button id="tell">답 보기</button><button id="back">내 글자로 만들기</button></div>
     <p id="saved" role="status" class="soft"></p>
   </div>
 </div>
@@ -93,6 +97,8 @@ dialog pre{white-space:pre-wrap;font:14px/1.5 monospace;overflow-wrap:anywhere}
 <dialog id="box"><button id="close">닫기</button><pre></pre></dialog>
 <script src="vendor/three.js"></script>
 <script src="engine.js"></script>
+<script src="first.js"></script>
+<script src="puzzles.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

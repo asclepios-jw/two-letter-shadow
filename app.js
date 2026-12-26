@@ -2,7 +2,7 @@
   'use strict';
   const $ = q => document.querySelector(q), E = Engine, DEG = Math.PI / 180, calm = matchMedia('(prefers-reduced-motion: reduce)');
   const say = t => { $('#say').textContent = t; }, glyphs = new Map();
-  let two = '봄꿈', quiz = null, made = null, yaw = 0, pitch = 0, tries = 0, job = 0, hit = false, solved = false;
+  let two = '봄꿈', quiz = null, solo = null, made = null, yaw = 0, pitch = 0, tries = 0, job = 0, hit = false, solved = false;
 
   /* ---------- 글자 그림 ---------- */
   async function mask(c) {
@@ -19,7 +19,7 @@
   function stage() {
     const v = document.createElement('canvas');
     try { gl = new THREE.WebGLRenderer({ canvas: v, antialias: true, powerPreference: 'high-performance' }); } catch { gl = null; $('#nogl').hidden = false; $('#wait').hidden = true; for (const b of document.querySelectorAll('.pad button')) b.disabled = true; return; }
-    v.setAttribute('aria-hidden', 'true'); $('#stage').prepend(v);
+    v.setAttribute('aria-hidden', 'true'); v.style.visibility = 'hidden'; $('#stage').prepend(v);   // 첫 장면이 준비될 때까지는 CSS로 그린 벽이 보인다
     gl.shadowMap.enabled = true; gl.shadowMap.type = THREE.PCFSoftShadowMap;
     scene = new THREE.Scene(); cam = new THREE.PerspectiveCamera(24, 1, .1, 60);
     const wall = new THREE.MeshLambertMaterial({ color: 0xffffff }), mk = (w, h, m) => { const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m); p.receiveShadow = true; scene.add(p); return p; };
@@ -37,19 +37,26 @@
     drag(v);
   }
   function aim() {
+    if (ready !== true) return;
     const w = $('#stage').clientWidth, h = $('#stage').clientHeight, k = Math.max(0, Math.min(1, (w / h - .8) / .9)), D = 1.3 + .75 * k, el = (33 - 17 * k) * DEG;
     walls[0].position.set(D - 12, 6, -D); walls[1].position.set(D, 6, 12 - D); walls[2].position.y = -.86; walls[0].position.y = walls[1].position.y = 7 - .86;
     const need = Math.max((D * .72 + .5) * 2 / (w / h), 1.75 + .55 * (1 - k)), dist = need / 2 / Math.tan(12 * DEG) + D * .55, up = .02 + .5 * (1 - k);
     cam.position.set(-Math.cos(el) * dist / Math.SQRT2, Math.sin(el) * dist + up, Math.cos(el) * dist / Math.SQRT2); cam.lookAt(0, up, 0); cam.aspect = w / h; cam.updateProjectionMatrix();
-    gl.setPixelRatio(Math.min(2, devicePixelRatio)); gl.setSize(w, h, false); off(); lump.quaternion.copy(qa); gl.render(scene, cam);   // 크기를 바꾸면 화면이 지워지므로 바로 그린다
+    gl.setPixelRatio(light ? 1 : Math.min(2, devicePixelRatio)); gl.setSize(w, h, false); off(); lump.quaternion.copy(qa); gl.render(scene, cam);   // 크기를 바꾸면 화면이 지워지므로 바로 그린다
   }
   const Y = new THREE.Vector3(0, 1, 0), SIDE = new THREE.Vector3(1, 0, 1).normalize(), qa = new THREE.Quaternion(), qb = new THREE.Quaternion();
   const off = () => { qa.setFromAxisAngle(SIDE, pitch).multiply(qb.setFromAxisAngle(Y, yaw)); return 2 * Math.acos(Math.min(1, Math.abs(qa.w))) / DEG; };
   let want = 0;
-  function draw() { if (!gl || want) return; want = requestAnimationFrame(() => { want = 0; const d = off(); lump.quaternion.copy(qa); gl.render(scene, cam); told(d); }); }
+  // 셰이더는 뒤에서 준비시킨다. 준비되기 전에 그리면 화면이 그동안 멈춘다
+  let ready = null;
+  function prepare() { if (ready || !gl) return ready; gl.setSize(2, 2, false); return ready = Promise.race([gl.extensions.has('KHR_parallel_shader_compile') ? gl.compileAsync(scene, cam).catch(() => { }) : null, new Promise(r => setTimeout(r, 4000))]).then(() => { ready = true; aim(); gl.domElement.style.visibility = ''; }); }
+  // 느린 기기에서는 그림자와 화면을 덜 촘촘하게 그린다
+  let slow = 0, light = false;
+  function pace(ms) { slow = slow * .8 + (ms > 70 ? .2 : 0); if (light || slow < .7) return; light = true; for (const l of lights) { l.shadow.mapSize.set(1024, 1024); l.shadow.map?.dispose(); l.shadow.map = null; } aim(); }
+  function draw() { if (!gl || want || ready !== true) return; want = requestAnimationFrame(() => { want = 0; const d = off(); lump.quaternion.copy(qa); gl.render(scene, cam); told(d); }); }
   function told(d) {
-    const now = d < 1.5; if (now === hit || !made) return; hit = now;
-    if (quiz) { if (!solved) say(now ? '맞는 각도입니다. 두 벽의 글자를 적어 보세요.' : '돌려서 두 벽에 글자가 나타나는 각도를 찾아보세요.'); }
+    const now = d < 1.5; if (now === hit || !made || made.word !== (quiz || two)) return; hit = now;   // 앞 덩어리가 마저 움직이는 동안에는 말하지 않는다
+    if (quiz) { if (!solved) say(now ? '맞는 각도입니다. 두 벽의 글자를 적어 보세요.' : ask()); }
     else say(now ? `두 그림자가 맞았습니다. ${two[0]}, ${two[1]}` : '돌려서 글자가 나타나는 각도를 찾아보세요.');
   }
 
@@ -58,7 +65,7 @@
   let run = 0;
   function glide(y, p, ms) {
     cancelAnimationFrame(run); const y0 = wrap(yaw), p0 = pitch, t0 = performance.now(); if (calm.matches || !gl) { yaw = y; pitch = p; draw(); return; }
-    const step = t => { const u = Math.min(1, Math.max(0, (t - t0) / ms)), e = 1 - (1 - u) ** 3; yaw = y0 + (y - y0) * e; pitch = p0 + (p - p0) * e; draw(); if (u < 1) run = requestAnimationFrame(step); }; run = requestAnimationFrame(step);
+    let last = 0; const step = t => { if (last) pace(t - last); last = t; const u = Math.min(1, Math.max(0, (t - t0) / ms)), e = 1 - (1 - u) ** 3; yaw = y0 + (y - y0) * e; pitch = p0 + (p - p0) * e; draw(); if (u < 1) run = requestAnimationFrame(step); }; run = requestAnimationFrame(step);
   }
   const settle = () => { if (off() < 7) glide(0, 0, 260); };
   function turn(dx, dy) { cancelAnimationFrame(run); yaw = Math.round((wrap(yaw) / DEG + dx * 5) / 5) * 5 * DEG; pitch = lim(Math.round((pitch / DEG + dy * 5) / 5) * 5 * DEG); draw(); }
@@ -73,16 +80,29 @@
   $('#fitit').onclick = () => glide(0, 0, 900);
 
   /* ---------- 만들기 ---------- */
+  // 계산은 뒤에서 돌려 화면이 멈추지 않게 한다. 일꾼을 못 쓰는 곳에서는 그 자리에서 계산한다
+  const JOB = `const E=${E.source};onmessage=({data:d})=>{const r=E.build(d.a,d.b,d.opt);delete r.fine;r.mesh=E.simplify(r.mesh,E.TOL);r.view=E.shade(r.mesh);postMessage({id:d.id,r},[r.view.pos.buffer,r.view.nor.buffer])}`;
+  let hand = null, listen = null;
+  try { hand = new Worker(URL.createObjectURL(new Blob([JOB], { type: 'text/javascript' }))); hand.onmessage = e => listen?.(e.data); hand.onerror = e => { e.preventDefault(); hand = null; listen?.({ fail: true }); }; } catch { hand = null; }
+  // 일꾼이 없으면 12ms씩 나눠 한다
+  function slice(it, id) { return new Promise(ok => { const go = () => { if (id !== job) return; const t = performance.now(); let r; do r = it.next(); while (!r.done && performance.now() - t < 12); r.done ? ok(r.value) : setTimeout(go); }; go(); }); }
+  function carve(id, a, b, opt, got) {
+    const here = async () => { const r = await slice(E.steps(a, b, opt), id); delete r.fine; r.mesh = await slice(E.lighten(r.mesh, E.TOL), id); r.view = E.shade(r.mesh); got({ id, r }); };
+    if (!hand) return here(); listen = m => m.fail ? here() : got(m); hand.postMessage({ id, a, b, opt });
+  }
   async function build(start) {
-    const me = ++job, word = quiz || two, plate = !quiz && $('#plate').checked; $('#wait').hidden = !gl; $('#stl').disabled = $('#send').disabled = true;
-    const m = [await mask(word[0]), await mask(word[1])]; await new Promise(r => setTimeout(r, 30)); if (me !== job) return;
-    const r = E.build(m[0], m[1], { plate }); r.word = word; made = r; hit = false;
-    if (gl) {
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(r.mesh.pos.map(x => x / E.H), 3)); g.setIndex(new THREE.BufferAttribute(r.mesh.idx, 1)); g.computeVertexNormals();
-      lump.geometry.dispose(); lump.geometry = g;
-    }
-    $('#wait').hidden = true; $('#stl').disabled = $('#send').disabled = false; facts(r); if (!gl) say('');
-    if (start) { yaw = start[0]; pitch = start[1]; } draw(); if (!quiz) glide(0, 0, start ? 2600 : 500);
+    const me = ++job, word = quiz || two, plate = !quiz && $('#plate').checked, tangle = !!quiz || !$('#solid').checked; $('#wait').hidden = !gl; $('#stl').disabled = true;
+    const got = async ({ id, r }) => {
+      if (id !== job) return; await prepare(); if (id !== job) return;
+      r.word = word; made = r; hit = false; show(r.view); delete r.view; $('#wait').hidden = true; $('#stl').disabled = false; facts(r); if (!gl) say('');
+      if (start) { cancelAnimationFrame(run); yaw = start[0]; pitch = start[1]; } draw(); if (!quiz) glide(0, 0, start ? 2600 : 500);
+    };
+    // 처음 보이는 덩어리는 미리 깎아 둔 것을 쓴다
+    if (word === FIRST.word && tangle && !plate) { const { pos, idx, ...r } = FIRST; r.mesh = E.unpack(FIRST); r.view = E.shade(r.mesh); got({ id: me, r }); return; }
+    const m = [await mask(word[0]), await mask(word[1])]; if (me === job) carve(me, m[0], m[1], { plate, tangle, seed: E.seed(word) }, got);
+  }
+  function show({ pos, nor }) {
+    if (!gl) return; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos.map(x => x / E.H), 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); lump.geometry.dispose(); lump.geometry = g;
   }
   function facts(r) {
     if (quiz) return; const p = r.after.map(x => (x * 100).toFixed(1)), t = [`그림자가 원래 글자와 겹치는 정도는 왼쪽 ${p[0]}%, 오른쪽 ${p[1]}%입니다.`], add = r.posts + r.bars;
@@ -108,31 +128,40 @@
     b.onfocus = () => b.select(); b.onblur = () => { tidy(i); read(); };
     b.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { tidy(i); quiz ? guess() : read(); } };
   });
-  $('#plate').onchange = () => build();
+  $('#plate').onchange = $('#solid').onchange = () => build();
 
   /* ---------- 퀴즈 ---------- */
   const art = typeof window.claude?.use === 'function';
   async function copy() { const i = $('#code'); try { await navigator.clipboard.writeText(i.value); $('#copy').textContent = '복사했습니다'; } catch { i.focus(); i.select(); let ok = false; try { ok = document.execCommand('copy'); } catch { } $('#copy').textContent = ok ? '복사했습니다' : '직접 복사해 주세요'; } setTimeout(() => { $('#copy').textContent = '복사'; }, 2500); }
+  const HOME = 'https://asclepios-jw.github.io/two-letter-shadow/';   // 파일이나 아티팩트에서 열었을 때 보낼 주소
   $('#send').onclick = () => {
-    const c = E.hide(two), web = !art && /^https?:$/.test(location.protocol); $('#code').value = web ? `${location.origin}${location.pathname}#q=${c}` : c; $('#sent').hidden = false;
-    $('#sentsay').textContent = web ? '글자를 숨긴 링크입니다. 받은 사람이 열면 바로 풀 수 있습니다.' : '글자를 숨긴 퀴즈 글자열입니다. 받은 사람은 이 페이지의 ‘받은 퀴즈 풀기’에 붙여 넣으면 됩니다.'; copy();
+    $('#code').value = `${!art && /^https?:$/.test(location.protocol) ? location.origin + location.pathname : HOME}#q=${E.hide(two)}`; $('#sent').hidden = false;
+    $('#sentsay').textContent = '글자를 숨긴 링크입니다. 받은 사람이 열면 바로 풀 수 있고, 이 페이지의 ‘받은 퀴즈 풀기’에 붙여 넣어도 됩니다.'; copy();
   };
   $('#copy').onclick = copy;
-  function mode() { const q = !!quiz; $('#maker').hidden = q; $('#quiz').hidden = !q; $('#fitit').textContent = q ? '힌트: 각도 맞추기' : '각도 맞추기'; $('#saved').textContent = ''; $('#tell').disabled = $('#try').disabled = false; }
-  function play(text) {
+  function mode() { const q = !!quiz; $('#maker').hidden = q; $('#quiz').hidden = !q; $('#fitit').textContent = q ? '힌트: 각도 맞추기' : '각도 맞추기'; $('#saved').textContent = ''; $('#tell').hidden = $('#try').hidden = false; $('#next').hidden = true; }
+  function play(text, from = null) {
     const w = E.reveal(text); if (!w) { say('퀴즈를 읽지 못했습니다. 받은 글자열을 처음부터 끝까지 붙여 넣어 주세요.'); return false; }
-    quiz = w; tries = 0; solved = false; for (const b of boxes) b.value = ''; mode(); say('돌려서 두 벽에 글자가 나타나는 각도를 찾아보세요.');
+    cancelAnimationFrame(run); quiz = w; solo = from; tries = 0; solved = false; for (const b of boxes) b.value = ''; mode(); say(ask());
     const r = Math.random; build([(r() < .5 ? -1 : 1) * (55 + r() * 100) * DEG, (r() < .5 ? -1 : 1) * (15 + r() * 25) * DEG]); return true;
   }
+  // 혼자 풀기: 쉬운 것부터 여섯 문제씩 세 단계. 한 번 나온 문제는 다 돌 때까지 다시 나오지 않는다
+  const ask = () => (solo ? `${solo.n}번 문제. 두 글자를 이으면 낱말입니다(${solo.kind}). ` : '') + '돌려서 두 벽에 글자가 나타나는 각도를 찾아보세요.';
+  const left = PUZZLES.map(() => []); let count = 0;
+  function next() {
+    const lv = Math.min(2, Math.floor(count / 6)); if (!left[lv].length) left[lv] = PUZZLES[lv].map(x => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+    const [code, kind] = left[lv].pop(); count++; play(code, { n: count, kind });
+  }
+  $('#solo').onclick = $('#next').onclick = next;
   function guess() {
     if (solved) return; const v = boxes.map(b => b.value.trim()); if (v.some(c => !c)) { say('두 칸에 한 글자씩 적어 주세요.'); return; }
     tries++; const ok = v.map((c, i) => E.same(c, quiz[i]));
     if (ok[0] && ok[1]) { end(`맞았습니다. ${tries}번 만에 맞혔습니다.`); return; }
     say(ok[0] ? '왼쪽 벽은 맞았습니다. 오른쪽 벽을 다시 보세요.' : ok[1] ? '오른쪽 벽은 맞았습니다. 왼쪽 벽을 다시 보세요.' : '두 글자 모두 아닙니다. 조금 더 돌려 보세요.');
   }
-  function end(t) { solved = true; say(t); boxes.forEach((b, i) => { b.value = quiz[i]; }); $('#try').disabled = $('#tell').disabled = true; glide(0, 0, 900); }
+  function end(t) { solved = true; say(t); boxes.forEach((b, i) => { b.value = quiz[i]; }); $('#try').hidden = $('#tell').hidden = true; $('#next').hidden = false; $('#next').textContent = solo ? '다음 문제' : '다른 문제 풀기'; glide(0, 0, 900); }
   $('#try').onclick = guess; $('#tell').onclick = () => end(`답: 왼쪽 벽 ${quiz[0]}, 오른쪽 벽 ${quiz[1]}`);
-  $('#back').onclick = () => { quiz = null; if (location.hash) try { history.replaceState(null, '', location.pathname + location.search); } catch { } boxes.forEach((b, i) => { b.value = two[i]; }); mode(); build(); };
+  $('#back').onclick = () => { quiz = solo = null; if (location.hash) try { history.replaceState(null, '', location.pathname + location.search); } catch { } boxes.forEach((b, i) => { b.value = two[i]; }); mode(); build(); };
   $('#open').onclick = () => { if (play($('#paste').value)) $('#paste').value = ''; }; $('#paste').onkeydown = e => { if (e.key === 'Enter') $('#open').click(); };
   const hash = () => /^#q=/.test(location.hash) && play(location.hash.slice(1)); addEventListener('hashchange', hash);
 
@@ -148,6 +177,9 @@
   $('#lic').onclick = async e => { if (!art) return; e.preventDefault(); const p = $('#box pre'); try { const r = await fetch('LICENSES.txt'); if (!r.ok) throw 0; p.textContent = await r.text(); } catch { p.textContent = '이용 조건을 불러오지 못했습니다.'; } $('#box').showModal(); };
   $('#close').onclick = () => $('#box').close();
 
-  window.__app = { get quiz() { return !!quiz; }, get made() { return made; }, get angle() { return off(); }, set(y, p) { cancelAnimationFrame(run); yaw = y * DEG; pitch = p * DEG; draw(); } };
-  boxes.forEach((b, i) => { b.value = two[i]; }); stage(); if (!hash()) build([-1.9, .5]);
+  window.__app = { get worker() { return !!hand; }, get quiz() { return !!quiz; }, get made() { return made; }, get angle() { return off(); }, set(y, p) { cancelAnimationFrame(run); yaw = y * DEG; pitch = p * DEG; draw(); } };
+  boxes.forEach((b, i) => { b.value = two[i]; });
+  // 제목과 벽이 먼저 화면에 나온 뒤에 무거운 일을 시작한다. 뒤에 가려진 탭에서는 그리기 신호가 오지 않으므로 시간으로도 연다
+  let begun = false; const begin = () => { if (begun) return; begun = true; stage(); if (!hash()) build([-1.9, .5]); };
+  requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(begin))); setTimeout(begin, 1500);
 })();
