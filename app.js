@@ -39,7 +39,7 @@
   function aim() {
     const w = $('#stage').clientWidth, h = $('#stage').clientHeight, k = Math.max(0, Math.min(1, (w / h - .8) / .9)), D = 1.3 + .75 * k, el = (33 - 17 * k) * DEG;
     walls[0].position.set(D - 12, 6, -D); walls[1].position.set(D, 6, 12 - D); walls[2].position.y = -.86; walls[0].position.y = walls[1].position.y = 7 - .86;
-    const need = Math.max((D * .72 + .5) * 2 / (w / h), 1.75 + .55 * (1 - k)), dist = need / 2 / Math.tan(12 * DEG) + D * .55, up = .02 + .3 * (1 - k);
+    const need = Math.max((D * .72 + .5) * 2 / (w / h), 1.75 + .55 * (1 - k)), dist = need / 2 / Math.tan(12 * DEG) + D * .55, up = .02 + .5 * (1 - k);
     cam.position.set(-Math.cos(el) * dist / Math.SQRT2, Math.sin(el) * dist + up, Math.cos(el) * dist / Math.SQRT2); cam.lookAt(0, up, 0); cam.aspect = w / h; cam.updateProjectionMatrix();
     gl.setPixelRatio(Math.min(2, devicePixelRatio)); gl.setSize(w, h, false); off(); lump.quaternion.copy(qa); gl.render(scene, cam);   // 크기를 바꾸면 화면이 지워지므로 바로 그린다
   }
