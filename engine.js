@@ -4,6 +4,7 @@
   'use strict';
   const H = 88, PAD = 4, WMAX = 97, S = 4;               // 글자 높이(칸), 여백, 가장 넓은 폭, 한 칸을 나누는 수
   const NX = WMAX + PAD * 2, PLATE = 4, R = 1.5;         // 가로 칸 수, 받침 두께, 이음 굵기의 반(칸)
+  const FAR = 48;                                         // 가운데에서 빛 반대쪽 끝까지(칸)
   const ALLOWED = /^[가-힣ㄱ-ㅎㅏ-ㅣA-Za-z0-9]$/;
 
   /* 1차원 거리 변환을 두 번 해서 가장 가까운 칸까지의 거리를 얻는다 (Felzenszwalb) */
@@ -55,8 +56,9 @@
       const b = y - 1; let need = false; for (let k = a; k <= b; k++) if (ink(other, k)) need = true;
       if (!need) continue;
       const up = a - 1, down = b + 1; if (up < PAD || down >= PAD + H) continue;   // 위아래 끝은 높이를 맞췄으므로 비지 않는다
+      // 되도록 가장자리에 세운다. 한가운데 세우면 ㅡ가 ㅜ나 ㅗ로 읽힌다
       let best = 1e9, p = 0, q = 0;
-      for (let i = 0; i < NX; i++) if (d[up * NX + i] > 0) for (let j = 0; j < NX; j++) if (d[down * NX + j] > 0) { const c = Math.abs(i - j) * 10 + Math.abs(i + j - NX) / 2; if (c < best) { best = c; p = i; q = j; } }
+      for (let i = 0; i < NX; i++) if (d[up * NX + i] > 0) for (let j = 0; j < NX; j++) if (d[down * NX + j] > 0) { const c = Math.abs(i - j) * 10 - Math.min(Math.abs(i + j - NX + 1) / 2, 40) + (d[up * NX + i - 2] > 0 && d[up * NX + i + 2] > 0 && d[down * NX + j - 2] > 0 && d[down * NX + j + 2] > 0 ? 0 : 25); if (c < best) { best = c; p = i; q = j; } }
       for (let k = Math.max(0, up - 3); k <= down + 3; k++) for (let x = 0; x < NX; x++) { const i = k * NX + x, v = R - segDist(x, k, p, up - 1, q, down + 1); if (v > d[i]) d[i] = v; }
       n++;
     }
@@ -75,9 +77,15 @@
     return { id, size };
   }
   // 배열 순서: f[y*NX*NX + z*NX + x]
-  function shadows(f, NY) {
-    const a = new Uint8Array(NX * NY), b = new Uint8Array(NX * NY); let i = 0;
-    for (let y = 0; y < NY; y++) for (let z = 0; z < NX; z++) for (let x = 0; x < NX; x++, i++) if (f[i] > 0) { a[y * NX + x] = 1; b[y * NX + z] = 1; }
+  /* 칸마다 두 벽의 어느 칸에 그림자가 지는가. lamp가 있으면 그 거리(칸)에 놓인 점에서 빛이 퍼진다. 벽의 눈금은 빛에서 가장 먼 면에 맞춰, 덩어리가 글자보다 커지지 않게 한다 */
+  function rays(NY, lamp) {
+    const a = new Int32Array(NX * NX * NY), b = new Int32Array(NX * NX * NY), c = (NX - 1) / 2, m = PAD + (H - 1) / 2, q = (u, y) => { u = Math.round(u); y = Math.round(y); return u < 0 || y < 0 || u >= NX || y >= NY ? 0 : y * NX + u; }; let i = 0;
+    for (let y = 0; y < NY; y++) for (let z = 0; z < NX; z++) for (let x = 0; x < NX; x++, i++) if (lamp) { const s = (lamp + FAR) / (lamp - z + c), t = (lamp + FAR) / (lamp + x - c); a[i] = q(c + (x - c) * s, m + (y - m) * s); b[i] = q(c + (z - c) * t, m + (y - m) * t); } else { a[i] = y * NX + x; b[i] = y * NX + z; }
+    return [a, b];
+  }
+  function shadows(f, NY, [pa, pb], lamp) {
+    const a = new Uint8Array(NX * NY), b = new Uint8Array(NX * NY); for (let i = 0; i < f.length; i++) if (f[i] > 0) { a[pa[i]] = 1; b[pb[i]] = 1; }
+    if (lamp) for (const s of [a, b]) for (let k = 0; k < 2; k++) for (let i = NX; i < s.length - NX; i++) if (!s[i] && (s[i - 1] && s[i + 1] || s[i - NX] && s[i + NX])) s[i] = 1;   // 벌어진 눈금 사이를 메운다
     return [a, b];
   }
   function iou(s, d) { let u = 0, n = 0; for (let i = PAD * NX; i < (PAD + H) * NX; i++) { const t = d[i] > 0; if (t || s[i]) u++; if (t && s[i]) n++; } return u ? n / u : 1; }
@@ -114,10 +122,10 @@
   }
 
   /* 다른 조각이 이미 같은 그림자를 내는 조각은 버린다. 그림자는 그대로다 */
-  function prune(f, NY) {
+  function prune(f, NY, [pa, pb]) {
     const { id, size } = label(f, NY), n = size.length, L = NX * NX, per = Array.from({ length: n }, () => new Set()), cnt = new Uint16Array(NX * NY * 2), kill = new Uint8Array(n);
     if (n <= 2) return 0;
-    for (let y = 0, i = 0; y < NY; y++) for (let z = 0; z < NX; z++) for (let x = 0; x < NX; x++, i++) if (id[i]) { per[id[i]].add(y * NX + x); per[id[i]].add(NX * NY + y * NX + z); }
+    for (let i = 0; i < f.length; i++) if (id[i]) { per[id[i]].add(pa[i]); per[id[i]].add(NX * NY + pb[i]); }
     for (const s of per) for (const p of s) cnt[p]++;
     let gone = 0;
     for (const c of size.map((_, i) => i).slice(1).sort((a, b) => size[a] - size[b])) {
@@ -128,14 +136,25 @@
     return gone;
   }
 
+  /* 퍼지는 빛에서는 두 글자의 높이가 자리마다 조금씩 어긋나 획의 끝이 빠진다. 빠진 칸마다 다른 쪽 글자를 가장 덜 벗어나는 자리(reach칸 이내)에 살을 붙인다 */
+  function refill(f, da, db, NY, [pa, pb], reach) {
+    const L = NX * NX, [sa, sb] = shadows(f, NY, [pa, pb], 1); let n = 0;
+    for (const [s, mine, pm, other, po] of [[sb, db, pb, da, pa], [sa, da, pa, db, pb]]) {
+      const val = new Float32Array(NX * NY).fill(-reach), at = new Int32Array(NX * NY).fill(-1);
+      for (let i = 0; i < f.length; i++) { const p = pm[i]; if (p && !s[p] && mine[p] > 0 && po[i] && other[po[i]] > val[p]) { val[p] = other[po[i]]; at[p] = i; } }
+      for (const i of at) if (i >= 0) { n++; const y = Math.floor(i / L), z = Math.floor(i / NX) % NX, x = i % NX; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) { const X = x + c, Y = y + a, Z = z + b; if (X < 1 || Y < 1 || Z < 1 || X >= NX - 1 || Y >= NY - 1 || Z >= NX - 1) continue; const j = Y * L + Z * NX + X, v = 1.1 - Math.hypot(a, b, c); if (v > f[j]) f[j] = v; } }
+    }
+    return n;
+  }
+
   /* 떨어진 조각을 가는 막대로 잇는다. 두 그림자에 덜 드러나는 길을 찾는다(다익스트라) */
-  function* join(f, da, db, NY, seed) {
+  function* join(f, da, db, NY, seed, P, lamp) {
     const L = NX * NX, N = f.length, dist = new Int32Array(N), from = new Int32Array(N); let bars = 0;
     for (; bars < 60; bars++) {
       yield;
       const { id, size } = label(f, NY); if (size.length <= 2) break;
       let main = seed >= 0 ? id[seed] : 0; if (!main) for (let c = 1; c < size.length; c++) if (!main || size[c] > size[main]) main = c;
-      const [sa, sb] = shadows(f, NY), costA = new Uint8Array(NX * NY), costB = new Uint8Array(NX * NY);
+      const [sa, sb] = shadows(f, NY, P, lamp), costA = new Uint8Array(NX * NY), costB = new Uint8Array(NX * NY);
       for (let i = 0; i < costA.length; i++) { costA[i] = !sa[i] ? 14 : da[i] < R ? 3 : 0; costB[i] = !sb[i] ? 14 : db[i] < R ? 3 : 0; }
       dist.fill(1e9); const B = 32, q = Array.from({ length: B }, () => []); let left = 0;
       for (let i = 0; i < N; i++) if (id[i] === main) { dist[i] = 0; from[i] = -1; let edge = false; for (const j of [i - 1, i + 1, i - NX, i + NX, i - L, i + L]) if (id[j] !== main) edge = true; if (edge) { q[0].push(i); left++; } }
@@ -147,7 +166,7 @@
           const y = Math.floor(i / L), z = Math.floor(i / NX) % NX, x = i % NX;
           for (const [j, yy, zz, xx] of [[i - 1, y, z, x - 1], [i + 1, y, z, x + 1], [i - NX, y, z - 1, x], [i + NX, y, z + 1, x], [i - L, y - 1, z, x], [i + L, y + 1, z, x]]) {
             if (xx < 2 || zz < 2 || yy < 2 || xx >= NX - 2 || zz >= NX - 2 || yy >= NY - 2) continue;
-            const k = c + 1 + costA[yy * NX + xx] + costB[yy * NX + zz]; if (k < dist[j]) { dist[j] = k; from[j] = i; q[k % B].push(j); left++; }
+            const k = c + 1 + costA[P[0][j]] + costB[P[1][j]]; if (k < dist[j]) { dist[j] = k; from[j] = i; q[k % B].push(j); left++; }
           }
         }
       }
@@ -161,6 +180,14 @@
       }
     }
     return bars;
+  }
+
+  /* 살 속에 갇힌 빈 방을 메운다. 남겨 두면 모형 안에 또 하나의 겉면이 생긴다 */
+  function voids(f) {
+    const L = NX * NX, N = f.length, open = new Uint8Array(N), st = [0]; open[0] = 1; let n = 0;
+    while (st.length) { const i = st.pop(); for (const j of [i - 1, i + 1, i - NX, i + NX, i - L, i + L]) if (j >= 0 && j < N && !open[j] && f[j] <= 0) { open[j] = 1; st.push(j); } }
+    for (let i = 0; i < N; i++) if (f[i] <= 0 && !open[i]) { f[i] = .5; n++; }
+    return n;
   }
 
   /* 사면체로 나눠 겉면을 뽑는다. 이웃 칸이 같은 점을 함께 쓰므로 틈이 생기지 않는다 */
@@ -249,31 +276,77 @@
     return { pos: P, nor: N };
   }
 
-  /* 글자 그림 둘 → 입체와 잰 값. plate: 인쇄용 받침, tangle: 그림자에 필요 없는 살을 비운다 */
+  /* 글자 그림 둘 → 입체와 잰 값. plate: 인쇄용 받침, tangle: 그림자에 필요 없는 살을 비운다(나란한 빛에서만), lamp: 가운데에서 두 빛까지의 거리(칸). 없으면 나란한 빛 */
   function* steps(ma, mb, opt = {}) {
     const NY = H + PAD * 2 + (opt.plate ? PLATE : 0), L = NX * NX, A = fit(ma, NY), B = (yield, fit(mb, NY)), da = A.d.slice(), db = B.d.slice();
-    const make = (a, b) => { const f = new Float32Array(L * NY); let i = 0; for (let y = 0; y < NY; y++) for (let z = 0; z < NX; z++) { const v = b[y * NX + z]; for (let x = 0; x < NX; x++, i++) { const u = a[y * NX + x]; f[i] = u < v ? u : v; } } return f; };
-    const score = f => { const [s, t] = shadows(f, NY); return [iou(s, A.d), iou(t, B.d)]; };
+    const lamp = opt.lamp || 0, P = rays(NY, lamp), mid = (NX - 1) / 2, my = PAD + (H - 1) / 2;
+    const pick = (d, u, y) => { if (u < 0 || y < 0 || u >= NX - 1 || y >= NY - 1) return -2; const i = Math.floor(u), j = Math.floor(y), p = u - i, q = y - j, o = j * NX + i; return (d[o] * (1 - p) + d[o + 1] * p) * (1 - q) + (d[o + NX] * (1 - p) + d[o + NX + 1] * p) * q; };
+    const cone = (a, b) => { const f = new Float32Array(L * NY); let i = 0; for (let y = 0; y < NY; y++) for (let z = 0; z < NX; z++) for (let x = 0; x < NX; x++, i++) { const s = (lamp + FAR) / (lamp - z + mid), t = (lamp + FAR) / (lamp + x - mid); f[i] = Math.min(pick(a, mid + (x - mid) * s, my + (y - my) * s), pick(b, mid + (z - mid) * t, my + (y - my) * t)); } return f; };
+    const make = lamp ? cone : (a, b) => { const f = new Float32Array(L * NY); let i = 0; for (let y = 0; y < NY; y++) for (let z = 0; z < NX; z++) { const v = b[y * NX + z]; for (let x = 0; x < NX; x++, i++) { const u = a[y * NX + x]; f[i] = u < v ? u : v; } } return f; };
+    const score = f => { const [s, t] = shadows(f, NY, P, lamp); return [iou(s, A.d), iou(t, B.d)]; };
     yield; const raw = score(make(A.d, B.d)); yield; const n = posts(db, A.d, NY) + posts(da, B.d, NY), f = make(da, db); yield;
-    if (opt.tangle) { const full = f.slice(); tangle(f, da, db, NY, A, B, opt.seed || 0, 6); yield; seal(f, full, NY, 3); yield; }
+    if (opt.tangle && !lamp) { const full = f.slice(); tangle(f, da, db, NY, A, B, opt.seed || 0, 6); yield; seal(f, full, NY, 3); yield; }
+    if (lamp) { refill(f, A.d, B.d, NY, P, opt.reach ?? 4); yield; }
     let seed = -1;
     if (opt.plate) {
       const hx = A.W / 2 + 2, hz = B.W / 2 + 2, c = (NX - 1) / 2, top = PAD + H - .8, bot = PAD + H + PLATE - .5;
       for (let y = PAD + H - 2; y < NY; y++) for (let z = 0; z < NX; z++) for (let x = 0; x < NX; x++) { const v = Math.min(hx - Math.abs(x - c), hz - Math.abs(z - c), y - top, bot - y), i = y * L + z * NX + x; if (v > f[i]) f[i] = v; }
       seed = (PAD + H + 1) * L + Math.floor(c) * NX + Math.floor(c);
     }
-    const pieces = label(f, NY).size.length - 1, before = (yield, score(f)), pruned = (yield, prune(f, NY)), bars = yield* join(f, da, db, NY, seed), after = score(f);
-    yield; const mesh = yield* surface(f, NY, PAD + (H - 1) / 2), left = label(f, NY).size.length - 1;
-    return { mesh, raw, before, after, posts: n, pieces, pruned, bars, bare: bare(f, A.d, B.d, NY), left, stretch: [A.stretch, B.stretch], width: [A.W, B.W], fine: [A, B], plate: !!opt.plate };
+    const pieces = label(f, NY).size.length - 1, before = (yield, score(f)), pruned = (yield, prune(f, NY, P)), bars = yield* join(f, da, db, NY, seed, P, lamp), after = score(f);
+    voids(f); yield; const mesh = yield* surface(f, NY, PAD + (H - 1) / 2), left = label(f, NY).size.length - 1;
+    return { mesh, raw, before, after, posts: n, pieces, pruned, bars, bare: bare(f, A.d, B.d, NY), left, stretch: [A.stretch, B.stretch], width: [A.W, B.W], fine: [A, B], lamp, plate: !!opt.plate };
   }
+
+  /* 겉면의 삼각형을 두 벽에 눌러 칠하고 원래 글자와 견준다. 저장하는 모양 그대로를 재는 값이다 */
+  function cast({ pos, idx }, fine, lamp, zoom = 1) {
+    return fine.map((G, side) => {
+      const w = G.fw, h = PAD * S * 2 + H * S, img = new Uint8Array(w * h), nv = pos.length / 3, X = new Float32Array(nv), Y = new Float32Array(nv);
+      for (let i = 0; i < nv; i++) { const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2], s = lamp ? (lamp + FAR) / (side ? lamp + x : lamp - z) * zoom : zoom; X[i] = w / 2 + (side ? z : x) * s * S; Y[i] = h / 2 - y * s * S; }
+      for (let t = 0; t < idx.length; t += 3) {
+        const a = idx[t], b = idx[t + 1], c = idx[t + 2], ax = X[a], ay = Y[a], bx = X[b] - ax, by = Y[b] - ay, cx = X[c] - ax, cy = Y[c] - ay, D = bx * cy - by * cx; if (Math.abs(D) < 1e-9) continue;
+        const y0 = Math.max(0, Math.floor(ay + Math.min(0, by, cy) - .5)), y1 = Math.min(h - 1, Math.ceil(ay + Math.max(0, by, cy))), x0 = Math.max(0, Math.floor(ax + Math.min(0, bx, cx) - .5)), x1 = Math.min(w - 1, Math.ceil(ax + Math.max(0, bx, cx)));
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const u = x + .5 - ax, v = y + .5 - ay, p = (bx * v - by * u) / D, q = (cy * u - cx * v) / D; if (p >= -1e-6 && q >= -1e-6 && p + q <= 1 + 1e-6) img[y * w + x] = 1; }
+      }
+      return img;
+    });
+  }
+  const measure = (mesh, fine, lamp, zoom) => cast(mesh, fine, lamp, zoom).map((img, k) => { const { fine: g, fw } = fine[k]; let n = 0, u = 0; for (let i = PAD * S * fw; i < (PAD + H) * S * fw; i++) { n += img[i] & g[i]; u += img[i] | g[i]; } return n / u; });
 
   const all = it => { let r; while (!(r = it.next()).done); return r.value; }, build = (a, b, o) => all(steps(a, b, o)), simplify = (m, t) => all(lighten(m, t));
 
   const seed = w => w.charCodeAt(0) * 7 + w.charCodeAt(1);   // 같은 글자는 늘 같은 덩어리가 된다
   function unpack(o) { const raw = (t, A) => { const s = atob(t), b = new Uint8Array(s.length); for (let i = 0; i < b.length; i++) b[i] = s.charCodeAt(i); return new A(b.buffer); }; return { pos: Float32Array.from(raw(o.pos, Int16Array), x => x / 512), idx: Uint32Array.from(raw(o.idx, Uint16Array)) }; }
 
-  /* 이진 STL. 높이 mm, z가 위 */
-  function stl(mesh, mm) {
+  /* 여섯 방향으로 놓아 보고 지지대가 가장 적게 들 방향을 고른다. 단위는 칸.
+     support: 45도보다 누운 아랫면마다 (넓이 x 바닥까지의 높이)를 더한 것. 사이에 낀 살은 빼지 않은 어림값이다 */
+  const UPS = [[1, 1], [1, -1], [0, 1], [0, -1], [2, 1], [2, -1]];   // 위로 삼을 축과 방향
+  function lay({ pos, idx }) {
+    const nt = idx.length / 3, n = new Float32Array(nt * 3), ar = new Float32Array(nt), cen = [0, 0, 0]; let vol = 0;
+    for (let t = 0; t < nt; t++) {
+      const a = idx[t * 3] * 3, b = idx[t * 3 + 1] * 3, c = idx[t * 3 + 2] * 3, ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2], vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2];
+      const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, l = Math.hypot(x, y, z) || 1, w = (x * pos[a] + y * pos[a + 1] + z * pos[a + 2]) / 6; n.set([x / l, y / l, z / l], t * 3); ar[t] = l / 2; vol += w; for (let k = 0; k < 3; k++) cen[k] += w * (pos[a + k] + pos[b + k] + pos[c + k]) / 4;
+    }
+    for (let k = 0; k < 3; k++) cen[k] /= vol;
+    const all = UPS.map(([ax, dir], i) => {
+      let low = 1e9; for (let v = ax; v < pos.length; v += 3) low = Math.min(low, pos[v] * dir);
+      let support = 0, touch = 0; const feet = [], o = [0, 1, 2].filter(k => k !== ax);
+      for (let t = 0; t < nt; t++) { const up = n[t * 3 + ax] * dir; if (up > -.7072) continue; const h = [0, 1, 2].map(k => pos[idx[t * 3 + k] * 3 + ax] * dir - low); if (Math.max(...h) < .6) { touch += ar[t]; for (let k = 0; k < 3; k++) feet.push(o.map(q => pos[idx[t * 3 + k] * 3 + q])); } else support += ar[t] * -up * (h[0] + h[1] + h[2]) / 3; }
+      return { i, support, touch, stands: inside(feet, o.map(q => cen[q])) };
+    });
+    const ok = all.filter(d => d.stands && d.touch > 60), best = (ok.length ? ok : all).reduce((a, b) => b.support < a.support ? b : a);
+    return { volume: vol, upright: all[0], best };
+  }
+  /* 무게중심이 바닥에 닿은 점들을 두른 볼록한 테두리 안에 있는가 */
+  function inside(p, c) {
+    if (p.length < 3) return false; p.sort((a, b) => a[0] - b[0] || a[1] - b[1]); const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const half = q => { const r = []; for (const x of q) { while (r.length > 1 && cr(r.at(-2), r.at(-1), x) <= 0) r.pop(); r.push(x); } r.pop(); return r; }, hull = [...half(p), ...half([...p].reverse())];
+    return hull.length > 2 && hull.every((a, i) => cr(a, hull[(i + 1) % hull.length], c) > 0);
+  }
+
+  /* 이진 STL. 높이 mm, z가 위. way는 lay가 고른 방향 번호 */
+  function stl(mesh, mm, way = 0) {
+    if (way) { const [ax, dir] = UPS[way], p = mesh.pos, q = new Float32Array(p.length); let low = 1e9; for (let i = 0; i < p.length; i += 3) { const [x, y, z] = [p[i], p[i + 1], p[i + 2]], r = ax === 1 ? [x, -y, -z] : ax === 0 ? [-y * dir, x * dir, z] : [x, z * dir, -y * dir]; q.set(r, i); low = Math.min(low, r[1]); } for (let i = 1; i < q.length; i += 3) q[i] -= low; mesh = { pos: q, idx: mesh.idx }; }
     const n = mesh.idx.length / 3, b = new ArrayBuffer(84 + n * 50), v = new DataView(b), k = mm / H, p = mesh.pos; v.setUint32(80, n, true);
     for (let t = 0, o = 84; t < n; t++, o += 50) {
       const i = mesh.idx[t * 3] * 3, j = mesh.idx[t * 3 + 1] * 3, h = mesh.idx[t * 3 + 2] * 3, ux = p[j] - p[i], uy = p[i + 2] - p[j + 2], uz = p[j + 1] - p[i + 1], wx = p[h] - p[i], wy = p[i + 2] - p[h + 2], wz = p[h + 1] - p[i + 1];
@@ -300,5 +373,5 @@
   }
   // 그림자로는 가릴 수 없는 것(O와 0, l과 I)은 같은 답으로 친다
   const same = (a, b) => { const n = c => { c = String(c).normalize('NFC').toUpperCase(); return c === '0' ? 'O' : c === '1' || c === 'L' || c === 'ㅣ' ? 'I' : c; }; return n(a) === n(b); };
-  return { H, S, PAD, NX, WMAX, ALLOWED, build, steps, simplify, lighten, shade, seed, unpack, TOL: .02, stl, hide, reveal, same };
+  return { H, S, PAD, NX, WMAX, ALLOWED, build, steps, simplify, lighten, shade, lay, cast, measure, seed, FAR, unpack, TOL: .02, stl, hide, reveal, same };
 });

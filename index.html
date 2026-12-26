@@ -85,8 +85,10 @@ dialog pre{white-space:pre-wrap;font:14px/1.5 monospace;overflow-wrap:anywhere}
       <details id="got"><summary>받은 퀴즈 풀기</summary><div class="row"><input id="paste" class="line" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="받은 퀴즈 글자열이나 링크" placeholder="받은 글자열이나 링크"><button id="open">풀기</button></div></details>
       <details id="print"><summary>3D 프린터로 뽑기</summary><div class="row"><button id="stl">STL 저장</button>
         <label class="check">높이 <select id="mm"><option value="40">40mm</option><option value="60" selected>60mm</option><option value="90">90mm</option></select></label>
+        <label class="check">비출 빛 <select id="lamp"><option value="0">나란한 빛(햇빛)</option><option value="20">손전등, 20cm에서</option><option value="30">손전등, 30cm에서</option><option value="50">손전등, 50cm에서</option></select></label>
         <label class="check"><input type="checkbox" id="plate">받침 붙이기</label>
-        <label class="check"><input type="checkbox" id="solid">속을 비우지 않기</label></div></details>
+        <label class="check"><input type="checkbox" id="solid">속을 비우지 않기</label>
+        <label class="check"><input type="checkbox" id="lay" checked>지지대가 적게 들게 돌려 놓기</label></div><p id="cost" class="soft"></p></details>
     </div>
     <div id="quiz" class="row" hidden><button id="next" class="main" hidden>다음 문제</button><button id="try" class="main">맞혀 보기</button><button id="tell">답 보기</button><button id="back">내 글자로 만들기</button></div>
     <p id="saved" role="status" class="soft"></p>
